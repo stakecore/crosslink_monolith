@@ -41,6 +41,14 @@ RUN apt-get -qq update && \
 # prints on its way down, which is the part an operator reads.
 ARG CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
 ENV CARGO_PROFILE_RELEASE_DEBUG=${CARGO_PROFILE_RELEASE_DEBUG}
+# From v19 the release profile is fat LTO with one codegen unit. v14 to v18 shipped
+# thin LTO with 16 units, which is what every image we have run was built with and
+# what fits a hosted runner's time and memory; keep it, and say so here rather than
+# inherit a several-times-longer link by accident.
+ARG CARGO_PROFILE_RELEASE_LTO=thin
+ENV CARGO_PROFILE_RELEASE_LTO=${CARGO_PROFILE_RELEASE_LTO}
+ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+ENV CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${CARGO_PROFILE_RELEASE_CODEGEN_UNITS}
 ENV CARGO_INCREMENTAL=0
 
 # Baked into `zebrad --version` (option_env!("SHORT_SHA")). The context carries no
@@ -51,13 +59,15 @@ WORKDIR /src
 COPY . .
 
 # Default features, as upstream's release builds use: the GUI is compiled into every
-# zebrad and --headless is what keeps it closed. The target directory is a cache
-# mount, so only the binary lands in a layer.
+# zebrad and --headless is what keeps it closed. Plus `prometheus`: v19 (8b11070b)
+# dropped it from the defaults, and without it ZEBRA_METRICS__ENDPOINT_ADDR serves
+# nothing, so the dashboard and every crosslink alert that reads zebrad's metrics
+# go dark. The target directory is a cache mount, so only the binary lands in a layer.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/zebra-crosslink/target \
     cd zebra-crosslink && \
-    cargo build --locked --release --package zebrad --bin zebrad && \
+    cargo build --locked --release --package zebrad --bin zebrad --features prometheus && \
     cp target/release/zebrad /usr/local/bin/zebrad
 
 # ── runtime ──────────────────────────────────────────────────────────────────

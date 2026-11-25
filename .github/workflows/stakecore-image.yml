@@ -55,9 +55,12 @@ env:
   # one encrypted endpoint and port (the STP one) for PoW sync, BFT and tx relay, which
   # v17 nodes cannot reach; legacy TCP off by default; FeaturenetUpgrade3 at 189,000.
   # Its STP transport is a git dependency again (shielded_transport_pigeon), not vendored.
+  # v19 (2026-11-24) keeps v18's chain, state directory and networking (talks to v18);
+  # FeaturenetUpgrade4 at 213,000 (withdrawals wait for finality, #287). It leaves
+  # prometheus out of zebrad's default features, which stakecore/Dockerfile adds back.
   # Tags are per-chain otherwise: the
   # state directory name is compiled in, so a new release can mean a new network.
-  DEFAULT_REF: v18
+  DEFAULT_REF: v19
   # The featurenet's image. Another network's build takes the image_name input, so a
   # nightly image can never be pulled by a jobspec pinned to this name.
   IMAGE_NAME: zebra-crosslink
@@ -162,9 +165,10 @@ jobs:
           docker run --rm "$IMAGE" zebrad generate
 
       # Starts the node the way the Nomad job does (headless, miner and wallet off)
-      # and requires two things that need no peer: the process is still up after
-      # 90 s, and it printed its finalizer address. Whether it found the network is
-      # shown in the log but not asserted — a CI runner has no inbound ports.
+      # and requires three things that need no peer: the process is still up after
+      # 90 s, it printed its finalizer address, and its metrics endpoint answers with
+      # zebrad's series (the `prometheus` feature is compiled in). Whether it found the
+      # network is shown in the log but not asserted — a CI runner has no inbound ports.
       - name: Node starts headless
         if: github.event_name == 'push' || inputs.start_test
         env:
@@ -178,8 +182,10 @@ jobs:
             -e ZEBRA_STATE__NETWORK_LOCAL_PORT=12001 \
             -e ZEBRA_CROSSLINK__PUBLIC_ADDRESS=127.0.0.1:12001 \
             -e ZEBRA_TRACING__USE_COLOR=false \
+            -e ZEBRA_METRICS__ENDPOINT_ADDR=127.0.0.1:9999 \
             "$IMAGE"
           sleep 90
+          docker exec node curl -sf http://127.0.0.1:9999/metrics > metrics.txt || true
           docker logs node > node.log 2>&1 || true
           echo "::group::node log (last 200 lines)"; tail -n 200 node.log; echo "::endgroup::"
           # The ports a deployment has to account for, read from the container's
@@ -197,6 +203,10 @@ jobs:
             echo "::error::no 'finalizer address:' line in the first 90 s of the log"; exit 1
           fi
           grep -m1 'finalizer address:' node.log
+          if ! grep -q '^zebra' metrics.txt; then
+            echo "::error::no zebra_* series on the metrics endpoint (built without the prometheus feature?)"; exit 1
+          fi
+          echo "metrics: $(grep -c '^[a-z]' metrics.txt) samples"
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
