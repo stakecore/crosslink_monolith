@@ -58,9 +58,14 @@ env:
   # v19 (2026-11-24) keeps v18's chain, state directory and networking (talks to v18);
   # FeaturenetUpgrade4 at 213,000 (withdrawals wait for finality, #287). It leaves
   # prometheus out of zebrad's default features, which stakecore/Dockerfile adds back.
+  # v20 (2026-12-02) keeps the chain and talks to v19, no network upgrade, but moves
+  # the wallet/finalizer seed OUT of the cache: a node with a custom cache_dir needs
+  # crosslink.seed_file outside it, in a container on a mounted volume, and an existing
+  # node runs `zebrad migrate-seed` once (which also renames the chain directory to
+  # crosslink_featurenet_20261001). Roster RPCs print keys byte-reversed.
   # Tags are per-chain otherwise: the
   # state directory name is compiled in, so a new release can mean a new network.
-  DEFAULT_REF: v19
+  DEFAULT_REF: v20
   # The featurenet's image. Another network's build takes the image_name input, so a
   # nightly image can never be pulled by a jobspec pinned to this name.
   IMAGE_NAME: zebra-crosslink
@@ -164,9 +169,12 @@ jobs:
           # seed peers, the network magic and the ports this release expects.
           docker run --rm "$IMAGE" zebrad generate
 
-      # Starts the node the way the Nomad job does (headless, miner and wallet off)
-      # and requires three things that need no peer: the process is still up after
-      # 90 s, it printed its finalizer address, and its metrics endpoint answers with
+      # Starts the node the way the Nomad job does (headless, miner and wallet off,
+      # an explicit cache_dir, the seed in a file of its own on a separate mount — the
+      # job's secrets/ dir) and requires four things that need no peer: the process is
+      # still up after 90 s, it printed its finalizer address, it used the seed it was
+      # given instead of minting one (from v20 zebrad refuses a seed inside the cache or
+      # on the container's own filesystem), and its metrics endpoint answers with
       # zebrad's series (the `prometheus` feature is compiled in). Whether it found the
       # network is shown in the log but not asserted — a CI runner has no inbound ports.
       - name: Node starts headless
@@ -175,7 +183,16 @@ jobs:
           IMAGE: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.tag }}
         run: |
           set -euo pipefail
+          seeds="$(mktemp -d)"
+          head -c 32 /dev/urandom > "$seeds/secret.seed"
+          sha256sum "$seeds/secret.seed" > seed.sha256
+          sudo chown -R 10001:10001 "$seeds"
+          sudo chmod 0700 "$seeds"
+          sudo chmod 0600 "$seeds/secret.seed"
           docker run -d --name node \
+            -v "$seeds:/secrets" \
+            -e ZEBRA_STATE__CACHE_DIR=/home/zebra/.cache/zebra \
+            -e ZEBRA_CROSSLINK__SEED_FILE=/secrets/secret.seed \
             -e ZEBRA_MINING__INTERNAL_MINER=false \
             -e ZEBRA_CROSSLINK__DISABLE_THE_HEADLESS_WALLET=true \
             -e ZEBRA_RPC__ENABLE_COOKIE_AUTH=true \
@@ -203,6 +220,12 @@ jobs:
             echo "::error::no 'finalizer address:' line in the first 90 s of the log"; exit 1
           fi
           grep -m1 'finalizer address:' node.log
+          if grep -q 'Created a new wallet/default-finalizer seed' node.log; then
+            echo "::error::the node minted a seed instead of reading /secrets/secret.seed"; exit 1
+          fi
+          if ! sudo sha256sum "$seeds/secret.seed" | cmp -s - seed.sha256; then
+            echo "::error::the seed file changed while the node ran"; exit 1
+          fi
           if ! grep -q '^zebra' metrics.txt; then
             echo "::error::no zebra_* series on the metrics endpoint (built without the prometheus feature?)"; exit 1
           fi

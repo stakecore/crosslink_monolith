@@ -23,8 +23,8 @@ file outside `stakecore/` and `.github/workflows/stakecore-image.yml` is touched
   compiles in the nightly network ("CNi1"): our tag `v17-rc.1` on it is built with
   `ref: v17-rc.1` and `image_name: zebra-crosslink-nightly`, and deployed by
   `run-node.sh --nightly` in the stakecore-nomad repo.
-- Similar names, unrelated builds: upstream's `v19` (on `main`, the `DEFAULT_REF`;
-  before it `v18`, `v17` and the pre-release `v17_rc1`) is the featurenet's release; our
+- Similar names, unrelated builds: upstream's `v20` (on `main`, the `DEFAULT_REF`;
+  before it `v19`, `v18`, `v17` and the pre-release `v17_rc1`) is the featurenet's release; our
   `v17-rc.1` (dash and dot, on `dev`) is the nightly build. They share nothing past v16.
 
 ## Running it
@@ -36,8 +36,13 @@ docker run --rm \
   -e ZEBRA_MINING__INTERNAL_MINER=false \
   -e ZEBRA_CROSSLINK__DISABLE_THE_HEADLESS_WALLET=true \
   -v crosslink:/home/zebra/.cache/zebra \
+  -v crosslink-seed:/home/zebra/.local/share/crosslink \
   zebra-crosslink:dev
 ```
+
+From v20 the seed needs that second volume: zebrad refuses a seed on the container's
+own filesystem. With `ZEBRA_STATE__CACHE_DIR` set, it also needs
+`ZEBRA_CROSSLINK__SEED_FILE`, an absolute path outside the cache, on a mount.
 
 With no config file and no `ZEBRA_NETWORK__NETWORK`, the node joins the release's
 own test network: peers, magic and genesis are compiled in. Do not set the network.
@@ -45,8 +50,11 @@ own test network: peers, magic and genesis are compiled in. Do not set the netwo
 Things the defaults do that a server operator should know:
 
 - **The miner is on** (`mining.internal_miner`). Turn it off unless you mean it.
-- **`<cache_dir>/<network dir>/secret.seed`** is created on first start. The finalizer
-  key, the wallet and the miner address all derive from those 32 bytes.
+- **`secret.seed`** is created on first start: from v20 in
+  `~/.local/share/crosslink/<network dir>/` (or `crosslink.seed_file`), before that in
+  `<cache_dir>/<network dir>/`. The finalizer key, the wallet and the miner address all
+  derive from those 32 bytes. A node that kept it in the cache must stop and run
+  `zebrad migrate-seed` once before v20 starts; that also renames the network dir.
 - **Listening sockets**, with the default P2P port 8233: 8233/tcp (P2P), a random UDP
   port for block transport unless `state.network_local_port` is set, 18233/tcp and
   18234/tcp on every interface (the built-in light-wallet server: P2P port + 10000
