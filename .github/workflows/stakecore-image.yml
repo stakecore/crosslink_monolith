@@ -63,9 +63,12 @@ env:
   # crosslink.seed_file outside it, in a container on a mounted volume, and an existing
   # node runs `zebrad migrate-seed` once (which also renames the chain directory to
   # crosslink_featurenet_20261001). Roster RPCs print keys byte-reversed.
+  # v21 (2026-12-08) keeps v20's chain and directory and talks to v20, no network
+  # upgrade, nothing to migrate: a plain image swap. BFT blocks are "TFCs" in its logs
+  # (RPC field names keep "bft"); /healthy counts the STP peers it is connected to.
   # Tags are per-chain otherwise: the
   # state directory name is compiled in, so a new release can mean a new network.
-  DEFAULT_REF: v20
+  DEFAULT_REF: v21
   # The featurenet's image. Another network's build takes the image_name input, so a
   # nightly image can never be pulled by a jobspec pinned to this name.
   IMAGE_NAME: zebra-crosslink
