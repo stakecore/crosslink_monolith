@@ -83,7 +83,17 @@ ARG HOME
 ENV HOME=${HOME}
 
 # curl for poking the health and RPC ports from inside the container.
-RUN apt-get -q update && \
+#
+# The upgrade takes Debian's security fixes that debian:trixie-slim has not been
+# rebuilt with yet (glibc 2.41-12+deb13u6, 2026-12-11). CI builds with a layer
+# cache, and this RUN does not change when Debian publishes a fix, so a rebuild
+# would reuse the old packages. DEBIAN_UPDATES is echoed in the RUN: set it to
+# the day a scan flags a Debian package to rebuild this layer. Only the runtime
+# stage changes, so the zebrad build stays a cache hit.
+ARG DEBIAN_UPDATES=2026-12-11
+RUN echo "Debian updates as of ${DEBIAN_UPDATES}" && \
+    apt-get -q update && \
+    DEBIAN_FRONTEND=noninteractive apt-get -q upgrade -y && \
     apt-get -q install -y --no-install-recommends \
     adduser \
     ca-certificates \
